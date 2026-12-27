@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17212C">
+<title>음성 라벨</title>
+<style>
+  :root { --ink:#17212C; --sub:#5B6875; --line:#DCE3E9; --bg:#F4F6F8; --accent:#F2C230; --ok:#1F9D55; --err:#D64545; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, -apple-system, "Noto Sans KR", sans-serif; background: var(--bg); color: var(--ink);
+         display: flex; flex-direction: column; word-break: keep-all; -webkit-tap-highlight-color: transparent; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; background: #fff; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 800; }
+  .conn { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--sub); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #B8C2CC; }
+  .dot.on { background: var(--ok); }
+  button { font: inherit; border: 0; cursor: pointer; }
+  .btn { padding: 10px 14px; border-radius: 10px; background: var(--ink); color: #fff; font-weight: 700; font-size: 15px; }
+  .btn.light { background: #fff; color: var(--ink); border: 1.5px solid var(--line); }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 22px 18px 28px; max-width: 520px; width: 100%; margin: 0 auto; }
+  #mic { width: 168px; height: 168px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 64px; display: flex; align-items: center; justify-content: center;
+         box-shadow: 0 6px 18px rgba(23,33,44,.25); transition: transform .1s; margin-top: 6px; }
+  #mic:active { transform: scale(.96); }
+  #mic.listening { background: var(--err); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(214,69,69,.5)} 70%{box-shadow:0 0 0 22px rgba(214,69,69,0)} 100%{box-shadow:0 0 0 0 rgba(214,69,69,0)} }
+  #hint { font-size: 17px; color: var(--sub); min-height: 24px; text-align: center; }
+  #msg { font-size: 16px; font-weight: 700; min-height: 22px; text-align: center; }
+  #msg.ok { color: var(--ok); } #msg.err { color: var(--err); }
+  .card { width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+  .row { display: flex; gap: 8px; }
+  #text { flex: 1; min-width: 0; font: inherit; font-size: 20px; font-weight: 700; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 10px; }
+  #text:focus { outline: none; border-color: var(--ink); }
+  #print { padding: 0 20px; font-size: 18px; }
+  .preview { display: flex; justify-content: center; padding: 10px; background: var(--bg); border-radius: 10px; }
+  canvas#pv { max-width: 100%; height: auto; border: 1px dashed #AAB4BE; background: #fff; image-rendering: pixelated; }
+  details { width: 100%; }
+  summary { cursor: pointer; font-weight: 700; color: var(--sub); padding: 6px 2px; }
+  .set { display: grid; grid-template-columns: 1fr auto; gap: 12px 10px; align-items: center; font-size: 15px; padding: 10px 2px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1.5px solid var(--line); background: #fff; }
+  input[type=checkbox] { width: 22px; height: 22px; }
+  .note { font-size: 13px; color: var(--sub); line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏷 음성 라벨</h1>
+  <div class="conn"><span class="dot" id="dot"></span><span id="connText">연결 안 됨</span>
+    <button class="btn light" id="connect">연결</button></div>
+</header>
+
+<main>
+  <button id="mic" aria-label="말하기">🎤</button>
+  <div id="hint">버튼을 누르고 말하세요</div>
+  <div id="msg"></div>
+
+  <div class="card">
+    <div class="row">
+      <input id="text" maxlength="20" placeholder="또는 직접 입력" autocomplete="off">
+      <button class="btn" id="print">출력</button>
+    </div>
+    <div class="preview"><canvas id="pv"></canvas></div>
+  </div>
+
+  <details>
+    <summary>설정</summary>
+    <div class="set">
+      <label for="len">라벨 크기 (폭 × 길이)</label>
+      <select id="len">
+        <option value="22">12 × 22mm</option>
+        <option value="30">12 × 30mm</option>
+        <option value="40" selected>12 × 40mm</option>
+        <option value="50">12 × 50mm</option>
+        <option value="75">12 × 75mm</option>
+      </select>
+      <label for="date">날짜 같이 찍기</label><input type="checkbox" id="date" checked>
+      <label for="auto">말하면 바로 출력</label><input type="checkbox" id="auto" checked>
+      <label for="density">진하기</label>
+      <select id="density"><option value="1">연하게</option><option value="2" selected>보통</option><option value="3">진하게</option></select>
+      <label for="flip">글자 방향 뒤집기 (거꾸로 나오면)</label><input type="checkbox" id="flip">
+      <label for="awake">화면 켜 두기</label><input type="checkbox" id="awake" checked>
+    </div>
+    <div class="note">15mm 폭 라벨도 12mm로 인쇄됩니다 (D11 인쇄 폭).<br>연결이 안 되면 님봇 앱을 끄고, 휴대폰 블루투스 설정에서 D11 연결을 해제한 뒤 다시 [연결]을 누르세요.</div>
+  </details>
+</main>
+
+<script>
+/* ---------- 설정 ---------- */
+const SERVICE = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2';
+const CHAR    = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f';
+const HEAD_PX = 96;          // D11 인쇄 폭 (12mm × 8점/mm)
+const DOTS_MM = 8;
+const $ = id => document.getElementById(id);
+const settings = ['len', 'date', 'auto', 'density', 'flip', 'awake'];
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem('voiceLabel') || '{}');
+    settings.forEach(k => { if (k in s) { const el = $(k); el.type === 'checkbox' ? el.checked = s[k] : el.value = s[k]; } });
+  } catch (e) {}
+}
+function save() {
+  const s = {};
+  settings.forEach(k => { const el = $(k); s[k] = el.type === 'checkbox' ? el.checked : el.value; });
+  try { localStorage.setItem('voiceLabel', JSON.stringify(s)); } catch (e) {}
+}
+
+function say(text, cls) { $('msg').textContent = text; $('msg').className = cls || ''; }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ---------- 라벨 그림 ---------- */
+function dateText() {
+  const d = new Date();
+  return (d.getMonth() + 1) + '.' + d.getDate() + ' (' + '일월화수목금토'[d.getDay()] + ')';
+}
+
+// 가로로 긴 라벨 그림 (화면 미리보기용 방향)
+function renderLabel(text) {
+  const W = Number($('len').value) * DOTS_MM, H = HEAD_PX;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#000'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const margin = 2 * DOTS_MM;
+  const withDate = $('date').checked;
+  const areaH = withDate ? H - 26 : H;
+  let size = Math.floor(areaH * 0.86);
+  const font = s => '900 ' + s + 'px system-ui, "Noto Sans KR", sans-serif';
+  g.font = font(size);
+  while (size > 10 && g.measureText(text).width > W - margin * 2) { size -= 2; g.font = font(size); }
+  g.fillText(text, W / 2, areaH / 2 + (withDate ? 3 : 0));
+  if (withDate) {
+    g.font = '700 20px system-ui, "Noto Sans KR", sans-serif';
+    g.fillText(dateText(), W / 2, H - 13);
+  }
+  return c;
+}
+
+function updatePreview() {
+  const text = $('text').value.trim() || '우유';
+  const src = renderLabel(text);
+  const pv = $('pv'); pv.width = src.width; pv.height = src.height;
+  const g = pv.getContext('2d'); g.drawImage(src, 0, 0);
+  // 실제 인쇄처럼 흑백으로
+  const img = g.getImageData(0, 0, pv.width, pv.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3 < 128 ? 0 : 255; d[i] = d[i + 1] = d[i + 2] = v; }
+  g.putImageData(img, 0, 0);
+  pv.style.width = Math.min(pv.width * 1.2, 460) + 'px';
+}
+
+// 인쇄용 줄 데이터: 라벨이 나오는 방향으로 한 줄(96점)씩
+function bitmapRows(canvas) {
+  const W = canvas.width, H = canvas.height;
+  const px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+  const flip = $('flip').checked, bytes = HEAD_PX / 8, rows = [];
+  for (let r = 0; r < W; r++) {
+    const x = flip ? W - 1 - r : r;
+    const row = new Uint8Array(bytes);
+    for (let col = 0; col < HEAD_PX; col++) {
+      const y = flip ? col : H - 1 - col;
+      const i = (y * W + x) * 4;
+      if ((px[i] + px[i + 1] + px[i + 2]) / 3 < 128) row[col >> 3] |= 0x80 >> (col & 7);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/* ---------- 님봇 블루투스 ---------- */
+let device = null, ch = null, rxBuf = [], waiters = [];
+
+function packet(cmd, data) {
+  data = Array.from(data);
+  let sum = cmd ^ data.length;
+  for (const b of data) sum ^= b;
+  return new Uint8Array([0x55, 0x55, cmd, data.length, ...data, sum, 0xAA, 0xAA]);
+}
+
+function onNotify(e) {
+  const v = new Uint8Array(e.target.value.buffer);
+  rxBuf.push(...v);
+  while (rxBuf.length >= 7) {
+    if (rxBuf[0] !== 0x55 || rxBuf[1] !== 0x55) { rxBuf.shift(); continue; }
+    const total = rxBuf[3] + 7;
+    if (rxBuf.length < total) break;
+    const p = rxBuf.splice(0, total);
+    const cmd = p[2], data = p.slice(4, 4 + p[3]);
+    const w = waiters.findIndex(x => x.code === cmd || cmd === 0xDB || cmd === 0x00);
+    if (w >= 0) { const x = waiters.splice(w, 1)[0]; clearTimeout(x.t); x.resolve({ cmd, data }); }
+  }
+}
+
+async function write(bytes) {
+  try {
+    await ch.writeValueWithoutResponse(bytes);
+  } catch (e) {            // 한 번에 못 보내면 20바이트씩 나눠서
+    for (let i = 0; i < bytes.length; i += 20) await ch.writeValueWithoutResponse(bytes.slice(i, i + 20));
+  }
+}
+
+function request(cmd, data, respCode, timeout = 1500) {
+  return new Promise(async (resolve, reject) => {
+    const x = { code: respCode, resolve, t: setTimeout(() => {
+      waiters.splice(waiters.indexOf(x), 1); reject(new Error('라벨기 응답 없음'));
+    }, timeout) };
+    waiters.push(x);
+    try { await write(packet(cmd, data)); } catch (e) { clearTimeout(x.t); waiters.splice(waiters.indexOf(x), 1); reject(e); }
+  });
+}
+
+function setConn(on, label) {
+  $('dot').className = 'dot' + (on ? ' on' : '');
+  $('connText').textContent = label || (on ? (device && device.name || 'D11') + ' 연결됨' : '연결 안 됨');
+  $('connect').textContent = on ? '다시 연결' : '연결';
+}
+
+async function openGatt() {
+  setConn(false, '연결 중…');
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(SERVICE);
+  ch = await svc.getCharacteristic(CHAR);
+  await ch.startNotifications();
+  ch.addEventListener('characteristicvaluechanged', onNotify);
+  setConn(true);
+}
+
+async function connect() {
+  if (!navigator.bluetooth) { say('이 브라우저는 블루투스 연결을 지원하지 않아요. 안드로이드 크롬으로 열어 주세요.', 'err'); return; }
+  try {
+    device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
+    device.addEventListener('gattserverdisconnected', () => { ch = null; setConn(false); });
+    await openGatt();
+    say('연결됐어요. 버튼을 누르고 말하세요.', 'ok');
+  } catch (e) {
+    setConn(false);
+    if (e.name !== 'NotFoundError') say('연결하지 못했어요: ' + e.message, 'err');
+  }
+}
+
+async function ensureConnected() {
+  if (ch && device && device.gatt.connected) return true;
+  if (device) { try { await openGatt(); return true; } catch (e) {} }
+  // 예전에 허락한 기기가 있으면 다시 연결 시도
+  if (navigator.bluetooth && navigator.bluetooth.getDevices) {
+    try {
+      const list = await navigator.bluetooth.getDevices();
+      if (list.length) {
+        device = list[0];
+        device.addEventListener('gattserverdisconnected', () => { ch = null; setConn(false); });
+        await openGatt(); return true;
+      }
+    } catch (e) {}
+  }
+  setConn(false);
+  return false;
+}
+
+let printing = false;
+async function printLabel(text) {
+  text = (text || '').trim();
+  if (!text) { say('출력할 글자를 말하거나 입력해 주세요.', 'err'); return; }
+  if (printing) return;
+  printing = true; $('print').disabled = true;
+  try {
+    say('라벨기에 연결하는 중…');
+    if (!(await ensureConnected())) { say('먼저 위쪽 [연결]을 눌러 D11을 골라 주세요.', 'err'); return; }
+    say('출력 중… "' + text + '"');
+    const rows = bitmapRows(renderLabel(text));
+    await request(0x21, [Number($('density').value)], 0x31);   // 진하기
+    await request(0x23, [1], 0x33);                             // 라벨 종류: 간격 있는 라벨
+    await request(0x01, [1], 0x02);                             // 인쇄 시작
+    await request(0x03, [1], 0x04);                             // 페이지 시작
+    await request(0x13, [rows.length >> 8, rows.length & 255, 0, HEAD_PX], 0x14); // 크기 (줄 수, 폭)
+    for (let r = 0; r < rows.length; r++) {
+      await write(packet(0x85, [r >> 8, r & 255, 0, 0, 0, 1, ...rows[r]]));
+      if (r % 8 === 7) await sleep(4);
+    }
+    await request(0xE3, [1], 0xE4);                             // 페이지 끝
+    await sleep(300);
+    for (let i = 0; i < 60; i++) {                              // 다 나올 때까지 확인
+      const res = await request(0xF3, [1], 0xF4).catch(() => null);
+      if (res && res.cmd === 0xF4 && res.data[0]) break;
+      await sleep(150);
+    }
+    say('출력했어요 ✅ "' + text + '"', 'ok');
+  } catch (e) {
+    say('출력하지 못했어요: ' + e.message + ' — 라벨기를 껐다 켜고 다시 해 보세요.', 'err');
+    try { device && device.gatt.disconnect(); } catch (_) {}
+  } finally {
+    printing = false; $('print').disabled = false;
+  }
+}
+
+/* ---------- 음성 ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+
+function clean(t) { return t.replace(/[.,!?。]+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 20); }
+
+function listen() {
+  if (!SR) { say('이 브라우저는 음성 인식을 지원하지 않아요. 직접 입력해 주세요.', 'err'); return; }
+  if (listening) { rec.stop(); return; }
+  rec = new SR();
+  rec.lang = 'ko-KR'; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
+  let finalText = '';
+  rec.onstart = () => { listening = true; $('mic').classList.add('listening'); $('hint').textContent = '듣고 있어요…'; say(''); };
+  rec.onresult = e => {
+    let t = '';
+    for (let i = 0; i < e.results.length; i++) { t += e.results[i][0].transcript; if (e.results[i].isFinal) finalText = t; }
+    $('text').value = clean(t); updatePreview();
+  };
+  rec.onerror = e => {
+    const m = { 'not-allowed': '마이크 권한을 허용해 주세요.', 'no-speech': '말소리가 안 들렸어요. 다시 눌러 주세요.',
+                'network': '인터넷 연결을 확인해 주세요.', 'audio-capture': '마이크를 찾지 못했어요.' }[e.error];
+    say(m || ('음성 인식 오류: ' + e.error), 'err');
+  };
+  rec.onend = () => {
+    listening = false; $('mic').classList.remove('listening'); $('hint').textContent = '버튼을 누르고 말하세요';
+    const t = clean(finalText || $('text').value);
+    if (finalText && t) { $('text').value = t; updatePreview(); if ($('auto').checked) printLabel(t); }
+  };
+  rec.start();
+}
+
+/* ---------- 화면 켜 두기 ---------- */
+let wake = null;
+async function keepAwake() {
+  if (!$('awake').checked) { if (wake) { wake.release(); wake = null; } return; }
+  try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+
+/* ---------- 시작 ---------- */
+load();
+$('mic').onclick = listen;
+$('connect').onclick = connect;
+$('print').onclick = () => printLabel($('text').value);
+$('text').addEventListener('input', updatePreview);
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter') printLabel($('text').value); });
+settings.forEach(k => $(k).addEventListener('change', () => { save(); updatePreview(); keepAwake(); }));
+updatePreview(); keepAwake();
+if (!SR) $('hint').textContent = '음성 인식을 쓸 수 없는 브라우저예요. 직접 입력해 주세요.';
+ensureConnected().catch(() => {});
+</script>
+</body>
+</html>
