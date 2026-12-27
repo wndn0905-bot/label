@@ -329,7 +329,18 @@ async function keepAwake() {
   if (!$('awake').checked) { if (wake) { wake.release(); wake = null; } return; }
   try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+// 다른 화면에 갔다가 돌아오면 자동으로 다시 연결
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  keepAwake();
+  if (device && !(ch && device.gatt.connected)) ensureConnected().then(ok => { if (ok) say('다시 연결됐어요.', 'ok'); }).catch(() => {});
+});
+
+// 1분마다 라벨기에 신호를 보내 연결 유지 (출력 중에는 쉼)
+setInterval(() => {
+  if (printing || document.visibilityState !== 'visible' || !(ch && device && device.gatt.connected)) return;
+  request(0xDC, [1], 0xDD, 1500).catch(() => {});
+}, 60000);
 
 /* ---------- 시작 ---------- */
 load();
