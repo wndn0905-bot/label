@@ -225,33 +225,58 @@ async function openGatt() {
   setConn(true);
 }
 
-async function connect() {
-  if (!navigator.bluetooth) { say('이 브라우저는 블루투스 연결을 지원하지 않아요. 안드로이드 크롬으로 열어 주세요.', 'err'); return; }
+function watchDisconnect(d) {
+  d.addEventListener('gattserverdisconnected', () => { ch = null; setConn(false); });
+}
+
+// all=true: 근처 모든 기기 목록 / false: 님봇 D 시리즈만 (바로 고르기 쉽게)
+async function connect(all) {
+  if (!navigator.bluetooth) { say('이 브라우저는 블루투스 연결을 지원하지 않아요. 안드로이드 크롬으로 열어 주세요.', 'err'); return false; }
   try {
-    device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE] });
-    device.addEventListener('gattserverdisconnected', () => { ch = null; setConn(false); });
+    const opts = all
+      ? { acceptAllDevices: true, optionalServices: [SERVICE] }
+      : { filters: [{ namePrefix: 'D11' }, { namePrefix: 'D1' }], optionalServices: [SERVICE] };
+    device = await navigator.bluetooth.requestDevice(opts);
+    watchDisconnect(device);
     await openGatt();
-    say('연결됐어요. 버튼을 누르고 말하세요.', 'ok');
+    say('연결됐어요.', 'ok');
+    return true;
   } catch (e) {
     setConn(false);
     if (e.name !== 'NotFoundError') say('연결하지 못했어요: ' + e.message, 'err');
+    return false;
   }
 }
 
-async function ensureConnected() {
+// 예전에 허락한 D11에 버튼 없이 다시 연결 (크롬이 지원할 때만)
+async function autoConnect() {
+  if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return false;
+  try {
+    const list = await navigator.bluetooth.getDevices();
+    if (!list.length) return false;
+    device = list[0]; watchDisconnect(device);
+    setConn(false, '연결 중…');
+    try { await openGatt(); return true; } catch (e) {}
+    // 꺼져 있다 켜진 경우: 신호가 잡히면 연결
+    if (device.watchAdvertisements) {
+      const ac = new AbortController();
+      device.addEventListener('advertisementreceived', async () => {
+        ac.abort();
+        try { await openGatt(); say('연결됐어요.', 'ok'); } catch (e) { setConn(false); }
+      }, { once: true });
+      await device.watchAdvertisements({ signal: ac.signal });
+      setTimeout(() => { if (!(ch && device.gatt.connected)) { ac.abort(); setConn(false); } }, 15000);
+    } else setConn(false);
+  } catch (e) { setConn(false); }
+  return false;
+}
+
+// 출력·말하기 전에: 연결돼 있으면 그대로, 아니면 다시 연결, 그래도 안 되면 D11 고르는 창
+async function ensureConnected(interactive) {
   if (ch && device && device.gatt.connected) return true;
   if (device) { try { await openGatt(); return true; } catch (e) {} }
-  // 예전에 허락한 기기가 있으면 다시 연결 시도
-  if (navigator.bluetooth && navigator.bluetooth.getDevices) {
-    try {
-      const list = await navigator.bluetooth.getDevices();
-      if (list.length) {
-        device = list[0];
-        device.addEventListener('gattserverdisconnected', () => { ch = null; setConn(false); });
-        await openGatt(); return true;
-      }
-    } catch (e) {}
-  }
+  if (await autoConnect()) return true;
+  if (interactive) return connect(false);
   setConn(false);
   return false;
 }
@@ -264,7 +289,7 @@ async function printLabel(text) {
   printing = true; $('print').disabled = true;
   try {
     say('라벨기에 연결하는 중…');
-    if (!(await ensureConnected())) { say('먼저 위쪽 [연결]을 눌러 D11을 골라 주세요.', 'err'); return; }
+    if (!(await ensureConnected(false))) { say('라벨기가 연결되지 않았어요. 위쪽 [연결]을 눌러 주세요.', 'err'); return; }
     say('출력 중… "' + text + '"');
     const rows = bitmapRows(renderLabel(text));
     await request(0x21, [Number($('density').value)], 0x31);   // 진하기
@@ -333,7 +358,7 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   keepAwake();
-  if (device && !(ch && device.gatt.connected)) ensureConnected().then(ok => { if (ok) say('다시 연결됐어요.', 'ok'); }).catch(() => {});
+  if (device && !(ch && device.gatt.connected)) ensureConnected(false).then(ok => { if (ok) say('다시 연결됐어요.', 'ok'); }).catch(() => {});
 });
 
 // 1분마다 라벨기에 신호를 보내 연결 유지 (출력 중에는 쉼)
@@ -344,15 +369,23 @@ setInterval(() => {
 
 /* ---------- 시작 ---------- */
 load();
-$('mic').onclick = listen;
-$('connect').onclick = connect;
-$('print').onclick = () => printLabel($('text').value);
+// 🎤·출력을 누를 때 연결이 안 돼 있으면 D11 고르는 창을 먼저 띄움 (버튼을 누른 순간에만 크롬이 허락함)
+function needPicker() { return !(ch && device && device.gatt.connected) && !device; }
+$('mic').onclick = async () => {
+  if (needPicker() && !(await connect(false))) return;
+  listen();
+};
+$('connect').onclick = () => connect(true);
+$('print').onclick = async () => {
+  if (needPicker() && !(await connect(false))) return;
+  printLabel($('text').value);
+};
 $('text').addEventListener('input', updatePreview);
 $('text').addEventListener('keydown', e => { if (e.key === 'Enter') printLabel($('text').value); });
 settings.forEach(k => $(k).addEventListener('change', () => { save(); updatePreview(); keepAwake(); }));
 updatePreview(); keepAwake();
 if (!SR) $('hint').textContent = '음성 인식을 쓸 수 없는 브라우저예요. 직접 입력해 주세요.';
-ensureConnected().catch(() => {});
+autoConnect().catch(() => {});
 </script>
 </body>
 </html>
